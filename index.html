@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Review 2 mark entry (demo)</title>
+<style>
+.sw{display:flex;align-items:center;gap:8px;width:120px;cursor:pointer}
+.sw input{position:absolute;opacity:0;width:1px!important}
+.sw i{width:44px;height:24px;border-radius:12px;background:var(--red);position:relative;flex:none}
+.sw i::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s}
+.sw input:checked+i{background:#2e7d4f}
+.sw input:checked+i::after{left:23px}
+.sw input:disabled+i{opacity:.5}
+.sw input:focus-visible+i{outline:2px solid var(--navy);outline-offset:2px}
+.row .sw span{flex:none}
+:root{--bg:#FAF8F3;--ink:#1C2536;--navy:#1F3A5F;--gold:#C9A45C;--red:#A4262C}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+header{background:var(--navy);color:#fff;border-bottom:4px solid var(--gold);padding:14px 16px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+main{max-width:760px;margin:auto;padding:16px}
+h1,h2{font-family:Georgia,serif;margin:0;font-size:1.2rem}
+input,button{font:inherit;padding:8px 10px;border:1px solid #bbb;border-radius:4px;background:#fff;color:var(--ink)}
+button{cursor:pointer}.go{background:var(--navy);color:#fff}
+.team{background:#fff;border-top:2px solid var(--gold);padding:12px;margin:16px 0}.zero{border:2px solid var(--red)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;border-bottom:1px solid #e5e0d5;padding:8px 0}
+.row span{flex:1 1 180px}.row input{width:80px}.red{color:var(--red);font-weight:600}
+form{display:grid;gap:10px;max-width:340px;margin:40px auto}
+</style></head><body>
+<header><h1>Review 2 mark entry (demo)</h1><div id="who"></div></header>
+<main id="view">Loading...</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+// Paste your two values here
+const URL_='https://vyxnkaothhghdfsjslkn.supabase.co', KEY='sb_publishable_U3aEZ0-boCz3LhrIFZ1jXg_FBhTonV4';
+const $=i=>document.getElementById(i);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+let db,me,teams=[],fac={};
+
+async function all(table,key){
+  let out=[];
+  for(let i=0;;i+=1000){
+    const {data,error}=await db.from(table).select('*').order(key).range(i,i+999);
+    if(error)throw error;
+    out=out.concat(data);
+    if(data.length<1000)return out;
+  }
+}
+function login(msg=''){
+  $('who').innerHTML='';
+  $('view').innerHTML=`<form onsubmit="signin(event)"><h2>Faculty sign in</h2>
+  <input id="em" type="email" placeholder="Email" required><input id="pw" type="password" placeholder="Password" required>
+  <button class="go">Sign in</button><p class="red">${esc(msg)}</p></form>`;
+}
+async function signin(e){
+  e.preventDefault();
+  const {error}=await db.auth.signInWithPassword({email:$('em').value.trim(),password:$('pw').value});
+  if(error)login(error.message);else load();
+}
+async function out(){await db.auth.signOut();login()}
+async function load(){
+  try{
+    const {data:{user}}=await db.auth.getUser();
+    if(!user)return login();
+    const f=await all('faculty','email');
+    me=f.find(x=>x.email===user.email);
+    if(!me){await db.auth.signOut();return login('You are not registered yet.')}
+    fac=Object.fromEntries(f.map(x=>[x.emp_id,x]));
+    const [st,mk,sub]=await Promise.all([all('students','reg_no'),all('marks','reg_no'),all('submissions','project_id')]);
+    const M=Object.fromEntries(mk.map(x=>[x.reg_no,x])), done=new Set(sub.map(x=>x.project_id)), T={};
+    st.forEach(s=>{
+      const m=M[s.reg_no]||{present:true,ad:null,demo:null};
+      (T[s.project_id]??={id:s.project_id,done:done.has(s.project_id),m:[]}).m.push({...s,present:m.present,ad:m.ad,demo:m.demo});
+    });
+    teams=Object.values(T);draw();
+  }catch(e){$('view').textContent='Could not load: '+e.message}
+}
+const zero=t=>t.m.some(x=>!x.present);
+const val=(t,x,k)=>zero(t)?0:x[k];
+const total=(t,x)=>zero(t)?0:(x.ad==null||x.demo==null?'':+x.ad + +x.demo);
+function draw(){
+  $('who').innerHTML=`${esc(me.name)} <button onclick="out()">Sign out</button>`;
+  const n=teams.filter(t=>t.done).length;
+  $('view').innerHTML=`<p>${n} of ${teams.length} teams submitted</p>
+  <button onclick="excel()">Download Excel</button>`+teams.map((t,i)=>{
+    const lock=t.done||me.is_admin, off=lock||zero(t)?'disabled':'';
+    const absent=t.m.filter(x=>!x.present).map(x=>x.name).join(', ');
+    return `<section class="team ${zero(t)?'zero':''}"><h2>${esc(t.id)}: ${esc(t.m[0].title)}</h2>
+    <p>${t.done?'Submitted':'Pending'}${me.is_admin?', guide: '+esc(fac[t.m[0].guide_id]?.name):''}</p>
+    ${zero(t)?`<p class="red">Absent: ${esc(absent)}. Team marks: 0</p>`:''}
+    ${t.m.map((x,j)=>`<div class="row"><span>${esc(x.name)}<br><small>${esc(x.reg_no)}</small></span>
+    <label class="sw"><input type="checkbox" role="switch" ${x.present?'checked':''} ${lock?'disabled':''} onchange="att(${i},${j})"><i></i><span class="${x.present?'':'red'}">${x.present?'Present':'Absent'}</span></label>
+    ${['ad','demo'].map(k=>`<label>${k==='ad'?'A&amp;D':'Demo'} <input type="number" min="0" max="10" step="0.5" ${off} value="${val(t,x,k)??''}" onchange="set(${i},${j},'${k}',this.value)"></label>`).join('')}
+    <b>${total(t,x)}</b></div>`).join('')}
+    ${lock?'':`<p><button onclick="save(${i},false)">Save draft</button> <button class="go" onclick="save(${i},true)">Submit team</button></p>`}</section>`;
+  }).join('');
+}
+function att(i,j){const x=teams[i].m[j];x.present=!x.present;draw()}
+function set(i,j,k,v){teams[i].m[j][k]=v===''?null:+v;draw()}
+async function save(i,final){
+  const t=teams[i];
+  if(final&&!confirm('Submit '+t.id+'? Marks cannot be changed afterwards.'))return;
+  const rows=t.m.map(x=>({reg_no:x.reg_no,present:x.present,ad:x.ad,demo:x.demo}));
+  const {error}=await db.rpc('save_team',{p_project:t.id,p_rows:rows,p_final:final});
+  if(error)return alert(error.message);
+  if(final)t.done=true;
+  draw();alert(final?'Submitted':'Draft saved');
+}
+function excel(){
+  // Admin gets everyone's submitted and draft marks; guides get their own
+  const rows=teams.flatMap(t=>t.m.map(x=>({'Reg No':x.reg_no,'Student Name':x.name,'Guide Name':fac[x.guide_id]?.name??me.name,
+    'Guide Emp ID':x.guide_id,'Guide School':fac[x.guide_id]?.school??me.school,'Project ID':t.id,'Project Title':x.title,
+    'Attendance':x.present?'Present':'Absent','Analysis and Design (10)':val(t,x,'ad'),'Demo (10)':val(t,x,'demo'),'Total (20)':total(t,x),'Status':t.done?'Submitted':'Pending'})));
+  const wb=XLSX.utils.book_new();
+  const ws=XLSX.utils.json_to_sheet(rows);
+  ws['!cols']=Object.keys(rows[0]||{}).map(k=>({wch:Math.max(k.length,...rows.map(r=>String(r[k]??'').length))+2}));
+  XLSX.utils.book_append_sheet(wb,ws,'Review 2');
+  XLSX.writeFile(wb,'review2-marks.xlsx');
+}
+if(URL_.startsWith('PASTE'))$('view').textContent='Add your Supabase URL and publishable key in index.html.';
+else{db=supabase.createClient(URL_,KEY);load()}
+</script></body></html>
